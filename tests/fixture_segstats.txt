@@ -1,0 +1,17 @@
+# Title Segmentation Statistics
+#
+# generating_program synthetic-fixture
+# cvs_version test
+# SegVolFile mri/aparc+aseg.mgz
+#
+# NRows 8
+# NTableCols 10
+# ColHeaders  Index SegId NVoxels Volume_mm3 StructName                    Mean    StdDev Min   Max   Range
+  1   17    1000    1000.0    Left-Hippocampus               10.000   0.5    1.0   20.0   19.0
+  2   53    1000    1000.0    Right-Hippocampus               8.000   0.5    1.0   20.0   19.0
+  3   10    2000    2000.0    Left-Thalamus-Proper            5.000   0.5    1.0   20.0   19.0
+  4   49    2000    2000.0    Right-Thalamus-Proper           5.000   0.5    1.0   20.0   19.0
+  5   1024  3000    3000.0    ctx-lh-precentral               6.000   0.5    1.0   20.0   19.0
+  6   2024  3000    3000.0    ctx-rh-precentral              10.000   0.5    1.0   20.0   19.0
+  7   18     500     500.0    Left-Amygdala                  12.000   0.5    1.0   20.0   19.0
+  8   16    1500    1500.0    Brain-Stem                      7.000   0.5    1.0   20.0   19.0

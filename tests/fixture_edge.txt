@@ -1,0 +1,5 @@
+# ColHeaders  Index SegId NVoxels Volume_mm3 StructName  Mean  StdDev Min Max Range
+  1  3028  500  500.0  wm-lh-superiorfrontal  4.000  0.5  0.0  10.0  10.0
+  2  4028  500  500.0  wm-rh-superiorfrontal  6.000  0.5  0.0  10.0  10.0
+  3  17    100  100.0  Left-Hippocampus       0.000  0.0  0.0   0.0   0.0
+  4  53    100  100.0  Right-Hippocampus      0.000  0.0  0.0   0.0   0.0
