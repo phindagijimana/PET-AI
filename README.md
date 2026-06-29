@@ -20,6 +20,52 @@ not affect AI values.
   (`$SUBJECTS_DIR/<sub>/mri/aparc+aseg.mgz` exists),
   **or** a T1 NIfTI so the pipeline can run recon-all on demand.
 
+## DICOM → BIDS conversion
+
+Convert a PET DICOM series directory to BIDS-PET using
+[`dcm2niix4pet`](https://github.com/openneuropet/PET2BIDS) (the OpenNeuro-PET
+community wrapper around dcm2niix). The JSON sidecar is anonymized by the
+underlying dcm2niix (no PatientName/BirthDate/etc.); the source DICOM path and
+original identifiers are written ONLY to a mapping CSV, never into the BIDS
+tree.
+
+Prereqs:
+
+```bash
+pip install --user pypet2bids        # provides dcm2niix4pet
+```
+
+The script additionally reads `RadionuclideTotalDose` (DICOM tag `(0018,1074)`,
+always in Bq per the DICOM standard) with pydicom, converts to MBq, and passes
+the value as an explicit `--kwargs InjectedRadioactivity=<MBq>` override to
+`dcm2niix4pet`. This works around a known issue in both dcm2niix and
+dcm2niix4pet where the value is copied as-is (Bq) while
+`InjectedRadioactivityUnits` is labeled `"MBq"` per the BIDS-PET spec.
+
+```bash
+./dicom_to_bids.sh <dicom_dir> <bids_root> <subject_id> [<tracer>]
+
+# Example:
+./dicom_to_bids.sh /mnt/nfs/Gugger_Lab/NIR/PET/DICOM/0000F4BD \
+                   Data_PET sub-URMCPET001 FDG
+```
+
+Outputs:
+
+```
+Data_PET/
+├── dataset_description.json
+├── participants.tsv
+├── dicom_to_bids_mapping.csv          # PHI - kept out of git via .gitignore
+└── sub-URMCPET001/
+    └── pet/
+        ├── sub-URMCPET001_trc-FDG_pet.nii.gz
+        └── sub-URMCPET001_trc-FDG_pet.json
+```
+
+`Data_PET/` is `.gitignore`d because the mapping CSV contains the original
+Patient ID and Name — never commit it.
+
 ## recon-all (cortical reconstruction)
 
 Standalone, idempotent. Skips if `aparc+aseg.mgz` already exists; resumes if

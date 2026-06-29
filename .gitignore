@@ -3,3 +3,4 @@ __pycache__/
 *.log
 tests/tmp/
 .DS_Store
+Data_PET/
