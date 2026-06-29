@@ -4,3 +4,4 @@ __pycache__/
 tests/tmp/
 .DS_Store
 Data_PET/
+freesurfer/

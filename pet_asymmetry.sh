@@ -115,8 +115,9 @@ bbregister \
     --o "$pet_in_t1" \
     --6
 
-# bbregister writes a .mincost file next to the .lta - first column is final cost
-mincost_file="${reg_lta}.mincost"
+# bbregister writes a .mincost file beside the legacy .dat companion of the
+# .lta (e.g. petint1_6dof.dat.mincost). First column is final cost.
+mincost_file="${reg_lta%.lta}.dat.mincost"
 bbr_cost="unknown"
 [[ -f "$mincost_file" ]] && bbr_cost="$(awk 'NR==1{print $1}' "$mincost_file")"
 
