@@ -3,6 +3,9 @@
 FreeSurfer-native pipeline to compute the regional asymmetry index (AI) of PET
 uptake against the `aparc+aseg` parcellation.
 
+**Full pipeline guide:** [PetAI.md](PetAI.md) — overview, workflow, QC, and
+interpretation for new users.
+
 ```
 AI = (L - R) / (L + R)      per paired region   (dimensionless, range -1..+1)
 ```
