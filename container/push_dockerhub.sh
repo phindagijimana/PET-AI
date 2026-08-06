@@ -3,19 +3,17 @@
 #
 # Usage:
 #   export DOCKERHUB_USER=phindagijimana
-#   export DOCKERHUB_TOKEN=<docker hub access token>
+#   export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx   # real token, not a placeholder
 #   ./container/push_dockerhub.sh [tag]
 #
-# On URMC OOD/compute nodes, podman/docker build often fails (no subuid).
-# This script falls back to Kaniko via Apptainer, which works on the cluster.
+# On URMC OOD/compute nodes, podman/docker build fails (no subuid). This script
+# builds an Apptainer SIF locally, then pushes it to Docker Hub with:
+#   apptainer push ... docker://phindagijimana/pet-ai-compute:<tag>
 #
 # Alternative: push git to GitHub and run Actions workflow
 #   .github/workflows/docker-publish.yml
-#   (set DOCKERHUB_USERNAME + DOCKERHUB_TOKEN repo secrets)
 #
 # Default image: docker.io/phindagijimana/pet-ai-compute:<tag>
-# Override with PET_AI_DOCKER_IMAGE (full name without tag).
-# Force Kaniko: PET_AI_USE_KANIKO=1 ./container/push_dockerhub.sh
 
 set -euo pipefail
 
@@ -24,6 +22,7 @@ tag="${1:-latest}"
 image_base="${PET_AI_DOCKER_IMAGE:-docker.io/phindagijimana/pet-ai-compute}"
 image="${image_base}:${tag}"
 user="${DOCKERHUB_USER:-phindagijimana}"
+sif="${PET_AI_COMPUTE_SIF:-$repo_dir/compute/pet_ai_compute.sif}"
 
 build_tmp="$repo_dir/compute/build-tmp"
 mkdir -p "$build_tmp" "$repo_dir/compute/cache"
@@ -34,19 +33,35 @@ export TMPDIR="$build_tmp"
 
 apptainer_cmd() {
     command -v apptainer >/dev/null || command -v singularity >/dev/null || {
-        echo "Apptainer/Singularity required for Kaniko fallback" >&2
+        echo "Apptainer/Singularity required on this host" >&2
         exit 3
     }
     command -v apptainer || command -v singularity
 }
 
-docker_config_dir() {
-    local cfg="$build_tmp/kaniko-docker-config"
-    mkdir -p "$cfg"
-    if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
-        local auth
-        auth="$(printf '%s:%s' "$user" "$DOCKERHUB_TOKEN" | base64 | tr -d '\n')"
-        cat > "$cfg/config.json" <<EOF
+require_dockerhub_auth() {
+    if [[ -z "${DOCKERHUB_TOKEN:-}" ]]; then
+        cat >&2 <<EOF
+Docker Hub token required:
+
+  export DOCKERHUB_USER=$user
+  export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx
+
+Create a token at: https://hub.docker.com/settings/security
+EOF
+        exit 4
+    fi
+    if [[ "$DOCKERHUB_TOKEN" == *"your Docker Hub"* ]] || [[ "$DOCKERHUB_TOKEN" == "<"* ]]; then
+        echo "DOCKERHUB_TOKEN looks like a placeholder — paste your real token." >&2
+        exit 4
+    fi
+}
+
+write_docker_authfile() {
+    local authfile="$build_tmp/docker-auth.json"
+    local auth
+    auth="$(printf '%s:%s' "$user" "$DOCKERHUB_TOKEN" | base64 | tr -d '\n')"
+    cat > "$authfile" <<EOF
 {
   "auths": {
     "https://index.docker.io/v1/": {
@@ -55,49 +70,44 @@ docker_config_dir() {
   }
 }
 EOF
-    elif [[ -f "${HOME}/.config/containers/auth.json" ]]; then
-        cp "${HOME}/.config/containers/auth.json" "$cfg/config.json"
-    elif [[ -f "${XDG_RUNTIME_DIR:-}/containers/auth.json" ]]; then
-        cp "${XDG_RUNTIME_DIR}/containers/auth.json" "$cfg/config.json"
-    else
-        cat >&2 <<EOF
-Docker Hub credentials required. Either:
-
-  export DOCKERHUB_USER=$user
-  export DOCKERHUB_TOKEN=<access token from hub.docker.com/settings/security>
-
-or run once:
-
-  podman login docker.io
-
-Then rerun: ./container/push_dockerhub.sh $tag
-EOF
-        exit 4
-    fi
-    echo "$cfg"
+    echo "$authfile"
 }
 
-push_with_kaniko() {
-    local apptainer kaniko_cfg
+ensure_sif() {
+    local apptainer def
     apptainer="$(apptainer_cmd)"
-    kaniko_cfg="$(docker_config_dir)"
-    local kaniko_image="${PET_AI_KANIKO_IMAGE:-docker://gcr.io/kaniko-project/executor:v1.23.2}"
+    def="$repo_dir/container/pet_ai_compute.def"
+    [[ -f "$def" ]] || { echo "Missing Apptainer def: $def" >&2; exit 4; }
 
-    echo "Building and pushing with Kaniko (Apptainer)..."
-    echo "  image:  $image"
-    echo "  latest: ${image_base}:latest"
-    echo "  tmp:    $build_tmp"
+    if [[ -f "$sif" ]]; then
+        echo "Using existing SIF: $sif"
+        return 0
+    fi
 
-    "$apptainer" run --cleanenv \
-        --bind "$repo_dir:/workspace" \
-        --bind "$kaniko_cfg:/kaniko/.docker:ro" \
-        --bind /mnt/nfs \
-        "$kaniko_image" \
-        --dockerfile=/workspace/container/Dockerfile \
-        --context="dir:///workspace" \
-        --destination="$image" \
-        --destination="${image_base}:latest" \
-        --cache=false
+    echo "Building SIF (first time; ~2–5 min)..."
+    echo "  def: $def"
+    echo "  out: $sif"
+    "$apptainer" build --force "$sif" "$def"
+}
+
+push_sif_to_dockerhub() {
+    require_dockerhub_auth
+    local apptainer authfile uri
+    apptainer="$(apptainer_cmd)"
+    authfile="$(write_docker_authfile)"
+    uri="docker://${image_base#docker.io/}:${tag}"
+
+    echo "Pushing SIF to Docker Hub via Apptainer..."
+    echo "  sif:  $sif"
+    echo "  uri:  $uri"
+
+    "$apptainer" push --allow-unsigned --authfile "$authfile" "$sif" "$uri"
+
+    if [[ "$tag" != "latest" ]]; then
+        uri_latest="docker://${image_base#docker.io/}:latest"
+        echo "Tagging latest: $uri_latest"
+        "$apptainer" push --allow-unsigned --authfile "$authfile" "$sif" "$uri_latest"
+    fi
 }
 
 push_with_podman_or_docker() {
@@ -124,10 +134,8 @@ push_with_podman_or_docker() {
         return 1
     fi
 
-    if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
-        echo "$DOCKERHUB_TOKEN" | "${builder[@]}" login docker.io -u "$user" --password-stdin
-    fi
-
+    require_dockerhub_auth
+    echo "$DOCKERHUB_TOKEN" | "${builder[@]}" login docker.io -u "$user" --password-stdin
     "${builder[@]}" push "$image"
     "${builder[@]}" push "${image_base}:latest"
 }
@@ -137,14 +145,14 @@ main() {
     echo "Target: $image (+ ${image_base}:latest)"
     echo
 
-    if [[ "${PET_AI_USE_KANIKO:-}" == 1 ]]; then
-        push_with_kaniko
+    if [[ "${PET_AI_USE_DOCKER_BUILD:-}" == 1 ]]; then
+        push_with_podman_or_docker
     elif push_with_podman_or_docker 2>/dev/null; then
         :
     else
-        echo "podman/docker build unavailable on this host (common on OOD - no subuid)." >&2
-        echo "Falling back to Kaniko via Apptainer..." >&2
-        push_with_kaniko
+        echo "podman/docker build unavailable on this host — using Apptainer SIF push." >&2
+        ensure_sif
+        push_sif_to_dockerhub
     fi
 
     echo
