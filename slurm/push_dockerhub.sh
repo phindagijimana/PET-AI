@@ -24,29 +24,33 @@ echo "Image: ${IMAGE}:${TAG}"
 cd "$REPO"
 
 if command -v docker >/dev/null; then
-    BUILDER=docker
+    BUILDER=(docker)
 elif command -v podman >/dev/null; then
-    BUILDER=podman
     export CONTAINERS_STORAGE_DRIVER="${CONTAINERS_STORAGE_DRIVER:-vfs}"
     export TMPDIR="${TMPDIR:-/tmp}"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-${USER:-nobody}}"
+    mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR"
+    PODMAN_ROOT="${PODMAN_ROOT:-/tmp/podman-root-${USER:-nobody}}"
+    mkdir -p "$PODMAN_ROOT"
+    BUILDER=(podman --root "$PODMAN_ROOT")
 else
     echo "No docker or podman on PATH" >&2
     exit 3
 fi
 
-echo "Builder: $BUILDER ($($BUILDER --version 2>&1 | head -1))"
+echo "Builder: ${BUILDER[*]}"
 
-"$BUILDER" build \
+"${BUILDER[@]}" build \
     -f "$REPO/container/Dockerfile" \
     -t "${IMAGE}:${TAG}" \
     -t "${IMAGE}:latest" \
     "$REPO"
 
 if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
-    echo "$DOCKERHUB_TOKEN" | "$BUILDER" login docker.io -u "${DOCKERHUB_USER:-phindagijimana}" --password-stdin
+    echo "$DOCKERHUB_TOKEN" | "${BUILDER[@]}" login docker.io -u "${DOCKERHUB_USER:-phindagijimana}" --password-stdin
 fi
 
-"$BUILDER" push "${IMAGE}:${TAG}"
-"$BUILDER" push "${IMAGE}:latest"
+"${BUILDER[@]}" push "${IMAGE}:${TAG}"
+"${BUILDER[@]}" push "${IMAGE}:latest"
 
 echo "Published ${IMAGE}:${TAG} and ${IMAGE}:latest"

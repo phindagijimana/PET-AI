@@ -18,16 +18,23 @@ image_base="${PET_AI_DOCKER_IMAGE:-docker.io/phindagijimana/pet-ai-compute}"
 image="${image_base}:${tag}"
 
 if command -v podman >/dev/null; then
-    BUILDER=podman
+    BUILDER=(podman)
+    export CONTAINERS_STORAGE_DRIVER=vfs
+    export TMPDIR="${TMPDIR:-/tmp}"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-${USER:-nobody}}"
+    mkdir -p "$XDG_RUNTIME_DIR" "$TMPDIR"
+    PODMAN_ROOT="${PODMAN_ROOT:-/tmp/podman-root-${USER:-nobody}}"
+    mkdir -p "$PODMAN_ROOT"
+    BUILDER=(podman --root "$PODMAN_ROOT")
 elif command -v docker >/dev/null; then
-    BUILDER=docker
+    BUILDER=(docker)
 else
     echo "Need podman or docker on PATH" >&2
     exit 3
 fi
 
 echo "Building $image from $repo_dir/container/Dockerfile ..."
-"$BUILDER" build \
+"${BUILDER[@]}" build \
     -f "$repo_dir/container/Dockerfile" \
     -t "$image" \
     "$repo_dir"
@@ -35,15 +42,15 @@ echo "Building $image from $repo_dir/container/Dockerfile ..."
 if [[ "$tag" != "latest" ]]; then
     latest="${image_base}:latest"
     echo "Tagging $latest"
-    "$BUILDER" tag "$image" "$latest"
+    "${BUILDER[@]}" tag "$image" "$latest"
 fi
 
 echo "Pushing $image ..."
-"$BUILDER" push "$image"
+"${BUILDER[@]}" push "$image"
 
 if [[ "$tag" != "latest" ]]; then
     echo "Pushing ${image_base}:latest ..."
-    "$BUILDER" push "${image_base}:latest"
+    "${BUILDER[@]}" push "${image_base}:latest"
 fi
 
 echo
