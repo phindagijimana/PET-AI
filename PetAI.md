@@ -4,7 +4,14 @@ This document explains the **PET-AI** pipeline from start to finish: what it
 does, why, how the pieces fit together, and how to run it. No prior knowledge
 of this repository is assumed.
 
-For a shorter command reference, see [README.md](README.md).
+For CLI reference and paper citations, see [README.md](README.md).
+
+All pipeline steps can be run through the unified **`pet-ai`** command:
+
+```bash
+./pet-ai help              # list commands
+./pet-ai help run          # usage for one command
+```
 
 ---
 
@@ -120,8 +127,9 @@ Results are written to `stats/pet-ai.csv`.
 
 ```
 PET-AI/
+├── pet-ai                    ← unified CLI (start here)
 ├── PetAI.md                  ← this guide
-├── README.md                 ← quick command reference
+├── README.md                 ← CLI reference + paper citations
 │
 ├── dicom_to_bids.sh          ← DICOM → BIDS-PET conversion
 ├── run_recon_all.sh          ← FreeSurfer recon-all wrapper
@@ -420,16 +428,19 @@ For identical results across machines, use the containerized FreeSurfer setup
 
 ## Scripts reference
 
-| Script | Purpose |
-|--------|---------|
-| `dicom_to_bids.sh` | Convert PET DICOM → BIDS NIfTI + JSON |
-| `run_recon_all.sh` | FreeSurfer cortical reconstruction (6–12 hr) |
-| `pet_asymmetry.sh` | Full single-subject pipeline → `pet-ai.csv` |
-| `pet_asymmetry_batch.sh` | Run many subjects + aggregate group CSVs |
-| `compute_ai.py` | Compute AI from `mri_segstats` output (called internally) |
-| `aggregate_ai.py` | Build long/wide group tables (called internally) |
-| `freesurfer_setup.sh` | Bootstrap containerized FreeSurfer 7.4.1 |
-| `tests/test_compute_ai.sh` | Regression test for `compute_ai.py` |
+All commands are available via **`pet-ai <command>`** (see README.md) or by
+calling the underlying scripts directly:
+
+| `pet-ai` command | Script | Purpose |
+|------------------|--------|---------|
+| `setup` | `freesurfer_setup.sh` | Bootstrap containerized FreeSurfer 7.4.1 |
+| `dicom-to-bids` | `dicom_to_bids.sh` | Convert PET DICOM → BIDS NIfTI + JSON |
+| `recon-all` | `run_recon_all.sh` | FreeSurfer cortical reconstruction (6–12 hr) |
+| `run` | `pet_asymmetry.sh` | Full single-subject pipeline → `pet-ai.csv` |
+| `batch` | `pet_asymmetry_batch.sh` | Run many subjects + aggregate group CSVs |
+| `compute-ai` | `compute_ai.py` | Compute AI from `mri_segstats` output |
+| `aggregate` | `aggregate_ai.py` | Build long/wide group tables |
+| `test` | `tests/test_compute_ai.sh` | Regression test for `compute_ai.py` |
 
 ---
 
@@ -464,17 +475,17 @@ and real imaging data.
 
 ```bash
 # One-time setup
-./freesurfer_setup.sh /path/to/license.txt
+./pet-ai setup /path/to/license.txt
 source ./freesurfer/env.sh
 
 # Structural MRI (once per subject, ~6–12 hr)
-./run_recon_all.sh sub-001 /path/to/T1w.nii.gz
+./pet-ai recon-all sub-001 /path/to/T1w.nii.gz
 
 # AI pipeline (~2–5 min per subject after recon-all)
-./pet_asymmetry.sh sub-001 /path/to/pet.nii.gz
+./pet-ai run sub-001 /path/to/pet.nii.gz
 
 # Batch
-./pet_asymmetry_batch.sh my_subjects.tsv batch_out/
+./pet-ai batch my_subjects.tsv batch_out/
 
 # Visual QC
 freeview $SUBJECTS_DIR/sub-001/mri/orig.mgz \
@@ -482,6 +493,12 @@ freeview $SUBJECTS_DIR/sub-001/mri/orig.mgz \
 ```
 
 ---
+
+## References
+
+See the [References](README.md#references) section in README.md for papers to
+cite when using this pipeline (asymmetry index, FreeSurfer, Desikan atlas,
+bbregister, BIDS-PET, dcm2niix).
 
 ## Further reading
 

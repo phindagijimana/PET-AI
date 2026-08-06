@@ -5,3 +5,7 @@ tests/tmp/
 .DS_Store
 Data_PET/
 freesurfer/
+compute/
+fastsurfer/
+outputs/
+slurm/logs/

@@ -1,0 +1,259 @@
+#!/bin/bash
+# pet-ai — unified command-line interface for the PET-AI pipeline.
+#
+# Usage:
+#   pet-ai <command> [options] [args]
+#   pet-ai help [command]
+#
+# Commands:
+#   setup         Bootstrap containerized FreeSurfer (one-time)
+#   setup-fastsurfer Bootstrap containerized FastSurfer (one-time)
+#   setup-compute Bootstrap containerized Python compute (AI, aggregate, report)
+#   dicom-to-bids Convert PET DICOM → BIDS NIfTI
+#   recon-all     FreeSurfer cortical reconstruction (~6–12 hr/subject)
+#   run           Compute regional asymmetry index for one subject
+#   batch         Run many subjects and aggregate group tables
+#   aggregate     Merge per-subject AI CSVs (usually called by batch)
+#   report        Generate clinical PDF report (navy theme)
+#   compute-ai    Compute AI from an mri_segstats file (low-level)
+#   test          Run synthetic unit tests
+#
+# Environment:
+#   Source FreeSurfer before recon-all / run / batch:
+#     source $FREESURFER_HOME/SetUpFreeSurfer.sh
+#   or, after one-time setup:
+#     source ./freesurfer/env.sh
+#     source ./compute/env.sh
+#
+# See README.md for full documentation and references.
+
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "$0")" && pwd)"
+
+usage() {
+    cat <<EOF
+pet-ai — regional PET asymmetry index pipeline
+
+Usage:
+  pet-ai <command> [options] [args]
+  pet-ai help [command]
+
+Commands:
+  setup         Bootstrap containerized FreeSurfer 7.4.1
+  setup-fastsurfer Bootstrap containerized FastSurfer (GPU recommended)
+  setup-compute Bootstrap containerized Python (AI, aggregate, report)
+  dicom-to-bids Convert PET DICOM directory to BIDS-PET NIfTI
+  recon-all     Run FreeSurfer recon-all (or --fastsurfer for FastSurfer)
+  run           Compute per-region AI for one subject (--fastsurfer for FastSurfer T1)
+  batch         Process a subject list and write group CSVs
+  aggregate     Combine pet-ai.csv files into long/wide tables
+  report        Generate clinical PDF report from pet-ai.csv
+  compute-ai    Compute AI from mri_segstats output (advanced)
+  test          Run unit tests for compute_ai.py
+
+Quick start:
+  pet-ai setup /path/to/license.txt
+  pet-ai setup-compute
+  source ./freesurfer/env.sh
+  source ./compute/env.sh
+  pet-ai recon-all sub-001 /path/to/T1w.nii.gz
+  pet-ai run sub-001 /path/to/pet.nii.gz
+
+Run 'pet-ai help <command>' for command-specific usage.
+Full guide: README.md and PetAI.md
+EOF
+}
+
+cmd_setup() {
+    exec "$repo_dir/freesurfer_setup.sh" "$@"
+}
+
+cmd_setup_compute() {
+    exec "$repo_dir/compute_setup.sh" "$@"
+}
+
+cmd_setup_fastsurfer() {
+    exec "$repo_dir/fastsurfer_setup.sh" "$@"
+}
+
+cmd_dicom_to_bids() {
+    exec "$repo_dir/dicom_to_bids.sh" "$@"
+}
+
+cmd_recon_all() {
+    if [[ "${1:-}" == --fastsurfer ]]; then
+        shift
+        exec "$repo_dir/run_fastsurfer.sh" "$@"
+    fi
+    exec "$repo_dir/run_recon_all.sh" "$@"
+}
+
+cmd_run() {
+    exec "$repo_dir/pet_asymmetry.sh" "$@"
+}
+
+cmd_batch() {
+    exec "$repo_dir/pet_asymmetry_batch.sh" "$@"
+}
+
+cmd_aggregate() {
+    exec "$repo_dir/run_compute_py.sh" "$repo_dir/aggregate_ai.py" "$@"
+}
+
+cmd_report() {
+    exec "$repo_dir/run_compute_py.sh" "$repo_dir/clinical_report.py" "$@"
+}
+
+cmd_compute_ai() {
+    exec "$repo_dir/run_compute_py.sh" "$repo_dir/compute_ai.py" "$@"
+}
+
+cmd_test() {
+    exec "$repo_dir/tests/test_compute_ai.sh" "$@"
+}
+
+help_setup() {
+    sed -n '2,19p' "$repo_dir/freesurfer_setup.sh" >&2
+}
+
+help_setup_compute() {
+    sed -n '2,17p' "$repo_dir/compute_setup.sh" >&2
+}
+
+help_setup_fastsurfer() {
+    sed -n '2,19p' "$repo_dir/fastsurfer_setup.sh" >&2
+}
+
+help_dicom_to_bids() {
+    sed -n '2,23p' "$repo_dir/dicom_to_bids.sh" >&2
+}
+
+help_recon_all() {
+    cat >&2 <<EOF
+$(sed -n '2,13p' "$repo_dir/run_recon_all.sh")
+
+FastSurfer (faster, GPU recommended):
+  pet-ai recon-all --fastsurfer [--device cpu|cuda] [--threads N] [--3T] <subject> <t1.nii.gz>
+
+Requires pet-ai setup-fastsurfer <license> once (same FreeSurfer license file).
+EOF
+}
+
+help_run() {
+    cat >&2 <<EOF
+$(sed -n '2,22p' "$repo_dir/pet_asymmetry.sh")
+
+Examples:
+  pet-ai run sub-001 /path/to/pet.nii.gz
+  pet-ai run --fastsurfer --t1 /path/to/T1w.nii.gz sub-001 /path/to/pet.nii.gz
+EOF
+}
+
+help_batch() {
+    cat >&2 <<EOF
+$(sed -n '2,16p' "$repo_dir/pet_asymmetry_batch.sh")
+
+Use --fastsurfer to run FastSurfer instead of recon-all when T1 is supplied and aparc+aseg is missing.
+EOF
+}
+
+help_aggregate() {
+    "$repo_dir/run_compute_py.sh" "$repo_dir/aggregate_ai.py" --help 2>&1 || true
+    cat >&2 <<EOF
+
+Example:
+  pet-ai aggregate \\
+    --inputs sub-001/stats/pet-ai.csv sub-002/stats/pet-ai.csv \\
+    --long-out group_ai_long.csv \\
+    --wide-out group_ai_wide.csv
+EOF
+}
+
+help_report() {
+    cat >&2 <<EOF
+Generate a clinical PDF report (dark navy theme) from pet-ai.csv.
+
+Default is a lean 1-page report: disclaimer, registration QC, key structures,
+top 5 asymmetries, and one figure.
+
+Usage:
+  pet-ai report --ai-csv outputs/<subject>/stats/pet-ai.csv
+  pet-ai report --ai-csv stats/pet-ai.csv --full
+
+Options:
+  --ai-csv PATH       Per-subject pet-ai.csv (required)
+  --provenance PATH   pet-ai.provenance.json (optional; auto-detected)
+  --out-dir PATH      Output directory (default: outputs/<subject>/reports/)
+  --full              Verbose report (all figures, L/R means, summary stats)
+  --figure CHOICE     Lean figure: subcortical (default), cortical, or none
+  --no-figures        Skip all figures
+
+Requires: pet-ai setup-compute  (or pip install -r requirements-compute.txt)
+
+Output:
+  outputs/<subject>/reports/report.pdf
+  outputs/<subject>/reports/figures/*.png
+EOF
+}
+
+help_compute_ai() {
+    "$repo_dir/run_compute_py.sh" "$repo_dir/compute_ai.py" --help
+}
+
+help_test() {
+    cat >&2 <<EOF
+Run synthetic regression tests for compute_ai.py (no FreeSurfer required):
+
+  pet-ai test
+EOF
+}
+
+cmd_help() {
+    local topic="${1:-}"
+    case "$topic" in
+        ""|help) usage ;;
+        setup)           help_setup ;;
+        setup-fastsurfer) help_setup_fastsurfer ;;
+        setup-compute)   help_setup_compute ;;
+        dicom-to-bids) help_dicom_to_bids ;;
+        recon-all)     help_recon_all ;;
+        run)           help_run ;;
+        batch)         help_batch ;;
+        aggregate)     help_aggregate ;;
+        report)          help_report ;;
+        compute-ai)    help_compute_ai ;;
+        test)          help_test ;;
+        *)
+            echo "Unknown command: $topic" >&2
+            echo "Run 'pet-ai help' for a list of commands." >&2
+            exit 2
+            ;;
+    esac
+}
+
+main() {
+    local cmd="${1:-help}"
+    shift || true
+    case "$cmd" in
+        -h|--help|help) cmd_help "${1:-}" ;;
+        setup)            cmd_setup "$@" ;;
+        setup-fastsurfer) cmd_setup_fastsurfer "$@" ;;
+        setup-compute)    cmd_setup_compute "$@" ;;
+        dicom-to-bids)  cmd_dicom_to_bids "$@" ;;
+        recon-all)      cmd_recon_all "$@" ;;
+        run)            cmd_run "$@" ;;
+        batch)          cmd_batch "$@" ;;
+        aggregate)      cmd_aggregate "$@" ;;
+        report)           cmd_report "$@" ;;
+        compute-ai)     cmd_compute_ai "$@" ;;
+        test)           cmd_test "$@" ;;
+        *)
+            echo "Unknown command: $cmd" >&2
+            echo "Run 'pet-ai help' for usage." >&2
+            exit 2
+            ;;
+    esac
+}
+
+main "$@"

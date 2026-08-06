@@ -2,22 +2,24 @@
 # PET regional asymmetry index pipeline (single subject).
 #
 # Pipeline:
-#   0. (optional) recon-all if aparc+aseg.mgz missing AND --t1 supplied.
+#   0. (optional) recon-all or FastSurfer if aparc+aseg.mgz missing AND --t1 supplied.
 #   1. Validate inputs and environment.
 #   2. bbregister PET -> T1 (FreeSurfer conformed space).
 #   3. mri_segstats per-region mean against aparc+aseg.
 #   4. compute_ai.py -> per-subject AI CSV.
 #   5. Write provenance log (versions, checksums, command, timestamps).
+#   6. (optional) Sync deliverables to PET-AI/outputs/<subject>/ and PDF report.
 #
 # AI = (L - R) / (L + R)  per paired aparc+aseg region (dimensionless, -1..+1).
 # Scale-invariant, so SUVR normalization is unnecessary for AI itself.
 #
 # Usage:
-#   ./pet_asymmetry.sh [--overwrite] [--t1 <t1_nifti>] <subject_id> <pet_nifti>
+#   ./pet_asymmetry.sh [--overwrite] [--report] [--fastsurfer] [--t1 <t1_nifti>] <subject_id> <pet_nifti>
 #
 # Requires: FreeSurfer sourced, Python 3.
+# Report PDF (--report): pet-ai setup-compute  (or pip install -r requirements-compute.txt)
 # If aparc+aseg.mgz is missing and --t1 is not given, the script aborts rather
-# than silently triggering a 6-12 hour recon-all.
+# than silently triggering a 6-12 hour recon-all (or ~1-2 hr FastSurfer with --fastsurfer).
 
 set -euo pipefail
 
@@ -27,11 +29,15 @@ usage() {
 }
 
 overwrite=0
+gen_report=0
+use_fastsurfer=0
 t1_path=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --overwrite) overwrite=1; shift ;;
-        --t1)        t1_path="$2"; shift 2 ;;
+        --overwrite)  overwrite=1; shift ;;
+        --report)     gen_report=1; shift ;;
+        --fastsurfer) use_fastsurfer=1; shift ;;
+        --t1)         t1_path="$2"; shift 2 ;;
         -h|--help)   usage ;;
         --)          shift; break ;;
         -*)          echo "Unknown option: $1" >&2; usage ;;
@@ -57,18 +63,31 @@ sub_dir="$SUBJECTS_DIR/$sub"
 aparc="$sub_dir/mri/aparc+aseg.mgz"
 orig="$sub_dir/mri/orig.mgz"
 
-# ---- Step 0: recon-all on demand ---------------------------------------------
-recon_ran=0
+# ---- Step 0: structural MRI (recon-all or FastSurfer) on demand --------------
+structural_method="none"
+structural_ran=0
 if [[ ! -f "$aparc" ]]; then
     if [[ -z "$t1_path" ]]; then
         echo "Missing $aparc and no --t1 provided." >&2
-        echo "Either run recon-all separately (./run_recon_all.sh $sub <t1>)" >&2
-        echo "or rerun this script with --t1 <t1_nifti> (6-12 hr recon-all)." >&2
+        echo "Run recon-all or FastSurfer separately, or pass --t1 with the pipeline." >&2
         exit 4
     fi
-    echo "aparc+aseg.mgz missing - invoking recon-all (this takes hours)..."
-    "$script_dir/run_recon_all.sh" "$sub" "$t1_path"
-    recon_ran=1
+    if [[ $use_fastsurfer -eq 1 ]]; then
+        echo "aparc+aseg.mgz missing - invoking FastSurfer (~1–2 hr on GPU)..."
+        "$script_dir/run_fastsurfer.sh" "$sub" "$t1_path"
+        structural_method="fastsurfer"
+    else
+        echo "aparc+aseg.mgz missing - invoking recon-all (this takes hours)..."
+        "$script_dir/run_recon_all.sh" "$sub" "$t1_path"
+        structural_method="recon-all"
+    fi
+    structural_ran=1
+elif [[ -f "$sub_dir/scripts/recon-all.done" ]]; then
+    structural_method="recon-all"
+elif [[ -f "$sub_dir/scripts/deep-seg.log" || -f "$sub_dir/mri/aparc.DKTatlas+aseg.deep.mgz" ]]; then
+    structural_method="fastsurfer"
+else
+    structural_method="unknown"
 fi
 
 # ---- Input validation ---------------------------------------------------------
@@ -129,7 +148,7 @@ mri_segstats \
     --sum "$seg_sum"
 
 # ---- 3. Compute AI per L/R pair -----------------------------------------------
-python3 "$script_dir/compute_ai.py" \
+"$script_dir/run_compute_py.sh" "$script_dir/compute_ai.py" \
     --stats "$seg_sum" \
     --out "$ai_csv" \
     --subject "$sub"
@@ -159,7 +178,9 @@ cat > "$prov_json" <<EOF
   "aparc_aseg_md5": "$aparc_md5",
   "t1_input": $t1_json_path,
   "t1_input_md5": $t1_md5,
-  "recon_all_ran_this_invocation": $recon_ran,
+  "recon_all_ran_this_invocation": $structural_ran,
+  "structural_method": "$structural_method",
+  "structural_ran_this_invocation": $structural_ran,
   "freesurfer_build": "$fs_version",
   "python_version": "$py_version",
   "pipeline_git_commit": "$git_commit",
@@ -177,8 +198,25 @@ cat > "$prov_json" <<EOF
 }
 EOF
 
+# ---- 5. Sync deliverables to PET-AI/outputs/<subject>/ ------------------------
+out_base="$script_dir/outputs/$sub"
+mkdir -p "$out_base/pet" "$out_base/stats"
+rsync -a "$pet_dir/" "$out_base/pet/"
+for f in pet-ai.csv pet-ai.provenance.json pet-aparc+aseg.txt; do
+    [[ -f "$stats_dir/$f" ]] && rsync -a "$stats_dir/$f" "$out_base/stats/"
+done
+
+if [[ $gen_report -eq 1 ]]; then
+    report_pdf="$("$script_dir/run_compute_py.sh" "$script_dir/clinical_report.py" \
+        --ai-csv "$ai_csv" \
+        --provenance "$prov_json" \
+        --out-dir "$out_base/reports" 2>&1 | tail -n1)"
+    echo "Report PDF:        $report_pdf"
+fi
+
 echo
 echo "Subject:           $sub"
+echo "Deliverables:      $out_base/"
 echo "bbregister cost:   $bbr_cost   (lower is better; >0.7 is suspect)"
-echo "AI table:          $ai_csv"
-echo "Provenance log:    $prov_json"
+echo "AI table:          $out_base/stats/pet-ai.csv"
+echo "Provenance log:    $out_base/stats/pet-ai.provenance.json"
