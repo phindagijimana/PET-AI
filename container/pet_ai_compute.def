@@ -1,4 +1,6 @@
-Bootstrap: docker
+# Bootstrap: docker
+# Offline Apptainer build only — same packages as container/Dockerfile.
+# Publish via GitHub Actions (Docker Hub); cluster installs with apptainer pull docker://…
 From: python:3.11-slim-bookworm
 
 %labels

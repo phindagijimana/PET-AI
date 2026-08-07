@@ -1,26 +1,38 @@
 #!/bin/bash
 # compute_setup.sh — bootstrap containerized Python compute for PET-AI.
 #
-# Builds or locates an Apptainer/Singularity image with reportlab, matplotlib,
-# and pandas for compute_ai.py, aggregate_ai.py, and clinical_report.py.
+# Image flow (see container/README.md):
+#   Dockerfile → Docker Hub → apptainer pull → compute/pet_ai_compute.sif
+#
+# SIF → Docker push does NOT work on URMC OOD; do not try to publish a local SIF.
 #
 # Usage:
-#   ./compute_setup.sh
+#   ./compute_setup.sh           # use local SIF, else pull Docker Hub, else build def
+#   ./compute_setup.sh --pull    # refresh SIF from Docker Hub
 #
 # After running once:
 #   source ./compute/env.sh
 #   pet-ai report --ai-csv outputs/sub-001/stats/pet-ai.csv
 #
-# Image discovery order:
-#   1. $PET_AI_COMPUTE_SIF env var
+# Image discovery order (without --pull):
+#   1. $PET_AI_COMPUTE_SIF env var (if file exists)
 #   2. ~/Documents/others/containers/pet_ai_compute.sif
-#   3. ./compute/pet_ai_compute.sif (built locally or pulled from Docker Hub)
-#   4. pull docker://phindagijimana321/pet-ai-compute:latest (if apptainer/singularity available)
+#   3. ./compute/pet_ai_compute.sif (if already present)
+#   4. apptainer pull docker://phindagijimana321/pet-ai-compute:latest
+#   5. apptainer build from container/pet_ai_compute.def (offline fallback)
 
 set -euo pipefail
 
-usage() { sed -n '2,17p' "$0" >&2; exit 2; }
-[[ $# -eq 0 ]] || usage
+usage() { sed -n '2,22p' "$0" >&2; exit 2; }
+
+force_pull=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --pull) force_pull=1; shift ;;
+        -h|--help) usage ;;
+        *) usage ;;
+    esac
+done
 
 command -v apptainer >/dev/null || command -v singularity >/dev/null || {
     echo "Neither apptainer nor singularity is on PATH" >&2
@@ -31,37 +43,57 @@ APPTAINER="$(command -v apptainer || command -v singularity)"
 repo_dir="$(cd "$(dirname "$0")" && pwd)"
 compute_dir="$repo_dir/compute"
 mkdir -p "$compute_dir"
+sif="${PET_AI_COMPUTE_SIF:-$compute_dir/pet_ai_compute.sif}"
+docker_uri="${PET_AI_COMPUTE_DOCKER:-docker://phindagijimana321/pet-ai-compute:latest}"
 
-candidates=(
-    "${PET_AI_COMPUTE_SIF:-}"
-    "$HOME/Documents/others/containers/pet_ai_compute.sif"
-    "$compute_dir/pet_ai_compute.sif"
-)
-sif=""
-for c in "${candidates[@]}"; do
-    [[ -n "$c" && -f "$c" ]] && { sif="$c"; break; }
-done
-
-if [[ -z "$sif" ]]; then
-    sif="$compute_dir/pet_ai_compute.sif"
-    docker_uri="${PET_AI_COMPUTE_DOCKER:-docker://phindagijimana321/pet-ai-compute:latest}"
-    echo "No local compute SIF found - pulling from Docker Hub..."
+if [[ $force_pull -eq 1 ]]; then
+    echo "Refreshing compute SIF from Docker Hub..."
     echo "  uri: $docker_uri"
     echo "  out: $sif"
-    if "$APPTAINER" pull "$sif" "$docker_uri" 2>/dev/null; then
-        :
+    build_tmp="$compute_dir/build-tmp"
+    mkdir -p "$build_tmp" "$compute_dir/cache"
+    rm -f "$sif"
+    APPTAINER_TMPDIR="$build_tmp" \
+    APPTAINER_CACHEDIR="$compute_dir/cache" \
+    PROOT_TMP_DIR="$build_tmp" \
+    "$APPTAINER" pull --force "$sif" "$docker_uri" || {
+        echo "Docker Hub pull failed. Publish the image first (see container/README.md)." >&2
+        exit 4
+    }
+else
+    candidates=(
+        "${PET_AI_COMPUTE_SIF:-}"
+        "$HOME/Documents/others/containers/pet_ai_compute.sif"
+        "$compute_dir/pet_ai_compute.sif"
+    )
+    found=""
+    for c in "${candidates[@]}"; do
+        [[ -n "$c" && -f "$c" ]] && { found="$c"; break; }
+    done
+
+    if [[ -n "$found" ]]; then
+        sif="$found"
     else
-        echo "Docker Hub pull failed - building from Apptainer def..."
-        def="$repo_dir/container/pet_ai_compute.def"
-        [[ -f "$def" ]] || { echo "Missing Apptainer def: $def" >&2; exit 4; }
+        sif="$compute_dir/pet_ai_compute.sif"
+        echo "No local compute SIF — pulling from Docker Hub (Docker → SIF)..."
+        echo "  uri: $docker_uri"
+        echo "  out: $sif"
         build_tmp="$compute_dir/build-tmp"
         mkdir -p "$build_tmp" "$compute_dir/cache"
-        echo "  def:   $def"
-        echo "  tmp:   $build_tmp"
-        APPTAINER_TMPDIR="$build_tmp" \
-        APPTAINER_CACHEDIR="$compute_dir/cache" \
-        PROOT_TMP_DIR="$build_tmp" \
-        "$APPTAINER" build "$sif" "$def"
+        if APPTAINER_TMPDIR="$build_tmp" \
+           APPTAINER_CACHEDIR="$compute_dir/cache" \
+           PROOT_TMP_DIR="$build_tmp" \
+           "$APPTAINER" pull "$sif" "$docker_uri" 2>/dev/null; then
+            :
+        else
+            echo "Docker Hub pull failed — building offline from Apptainer def..."
+            def="$repo_dir/container/pet_ai_compute.def"
+            [[ -f "$def" ]] || { echo "Missing: $def" >&2; exit 4; }
+            APPTAINER_TMPDIR="$build_tmp" \
+            APPTAINER_CACHEDIR="$compute_dir/cache" \
+            PROOT_TMP_DIR="$build_tmp" \
+            "$APPTAINER" build "$sif" "$def"
+        fi
     fi
 fi
 echo "Using compute image: $sif"
