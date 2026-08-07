@@ -25,5 +25,5 @@ jobs:
           file: container/Dockerfile
           push: true
           tags: |
-            phindagijimana/pet-ai-compute:latest
-            phindagijimana/pet-ai-compute:1.0.0
+            phindagijimana321/pet-ai-compute:latest
+            phindagijimana321/pet-ai-compute:1.0.0

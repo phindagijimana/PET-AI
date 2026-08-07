@@ -2,26 +2,29 @@
 # Build and push the PET-AI compute image to Docker Hub.
 #
 # Usage:
-#   export DOCKERHUB_USER=phindagijimana
-#   export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx   # real token, not a placeholder
+#   podman login docker.io -u phindagijimana321
 #   ./container/push_dockerhub.sh [tag]
 #
-# On URMC OOD/compute nodes, podman/docker build fails (no subuid). This script
-# builds an Apptainer SIF locally, then pushes it to Docker Hub with:
-#   apptainer push ... docker://phindagijimana/pet-ai-compute:<tag>
+# Or:
+#   export DOCKERHUB_USER=phindagijimana321
+#   export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx
+#   ./container/push_dockerhub.sh [tag]
 #
-# Alternative: push git to GitHub and run Actions workflow
+# On URMC OOD: podman login stores credentials in
+#   /run/user/<uid>/containers/auth.json
+# (not ~/.config/containers/auth.json).
+#
+# If skopeo sif push fails with /var/tmp "Permission denied", use GitHub Actions:
 #   .github/workflows/docker-publish.yml
-#
-# Default image: docker.io/phindagijimana/pet-ai-compute:<tag>
+#   Secrets: DOCKERHUB_USERNAME=phindagijimana321, DOCKERHUB_TOKEN=<token>
 
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 tag="${1:-latest}"
-image_base="${PET_AI_DOCKER_IMAGE:-docker.io/phindagijimana/pet-ai-compute}"
+image_base="${PET_AI_DOCKER_IMAGE:-docker.io/phindagijimana321/pet-ai-compute}"
 image="${image_base}:${tag}"
-user="${DOCKERHUB_USER:-phindagijimana}"
+user="${DOCKERHUB_USER:-phindagijimana321}"
 sif="${PET_AI_COMPUTE_SIF:-$repo_dir/compute/pet_ai_compute.sif}"
 
 build_tmp="$repo_dir/compute/build-tmp"
@@ -39,24 +42,6 @@ apptainer_cmd() {
     command -v apptainer || command -v singularity
 }
 
-require_dockerhub_auth() {
-    if [[ -z "${DOCKERHUB_TOKEN:-}" ]]; then
-        cat >&2 <<EOF
-Docker Hub token required:
-
-  export DOCKERHUB_USER=$user
-  export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx
-
-Create a token at: https://hub.docker.com/settings/security
-EOF
-        exit 4
-    fi
-    if [[ "$DOCKERHUB_TOKEN" == *"your Docker Hub"* ]] || [[ "$DOCKERHUB_TOKEN" == "<"* ]]; then
-        echo "DOCKERHUB_TOKEN looks like a placeholder — paste your real token." >&2
-        exit 4
-    fi
-}
-
 write_docker_authfile() {
     local authfile="$build_tmp/docker-auth.json"
     local auth
@@ -66,11 +51,72 @@ write_docker_authfile() {
   "auths": {
     "https://index.docker.io/v1/": {
       "auth": "$auth"
+    },
+    "docker.io": {
+      "auth": "$auth"
     }
   }
 }
 EOF
     echo "$authfile"
+}
+
+normalize_authfile() {
+    local src="$1" dst="$2"
+    python3 - <<PY
+import json
+with open("$src") as f:
+    d = json.load(f)
+auths = d.setdefault("auths", {})
+if "docker.io" in auths:
+    auths.setdefault("https://index.docker.io/v1/", auths["docker.io"])
+with open("$dst", "w") as f:
+    json.dump(d, f)
+PY
+}
+
+resolve_authfile() {
+    if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
+        if [[ "$DOCKERHUB_TOKEN" == *"your Docker Hub"* ]] || [[ "$DOCKERHUB_TOKEN" == "<"* ]]; then
+            echo "DOCKERHUB_TOKEN looks like a placeholder — paste your real token." >&2
+            exit 4
+        fi
+        write_docker_authfile
+        return 0
+    fi
+
+    local candidates=(
+        "${DOCKER_AUTHFILE:-}"
+        "${XDG_RUNTIME_DIR:-}/containers/auth.json"
+        "/run/user/$(id -u)/containers/auth.json"
+        "${HOME}/.config/containers/auth.json"
+        "${XDG_CONFIG_HOME:-}/containers/auth.json"
+    )
+    local c normalized="$build_tmp/docker-auth-normalized.json"
+    for c in "${candidates[@]}"; do
+        if [[ -n "$c" && -f "$c" ]]; then
+            normalize_authfile "$c" "$normalized"
+            echo "Using credentials from: $c" >&2
+            echo "$normalized"
+            return 0
+        fi
+    done
+
+    cat >&2 <<EOF
+Docker Hub credentials not found.
+
+Log in on this node (password = access token, not account password):
+
+  podman login docker.io -u $user
+
+or:
+
+  export DOCKERHUB_USER=$user
+  export DOCKERHUB_TOKEN=dckr_pat_xxxxxxxx
+
+Create a token at: https://hub.docker.com/settings/security
+EOF
+    exit 4
 }
 
 ensure_sif() {
@@ -85,28 +131,45 @@ ensure_sif() {
     fi
 
     echo "Building SIF (first time; ~2–5 min)..."
-    echo "  def: $def"
-    echo "  out: $sif"
     "$apptainer" build --force "$sif" "$def"
 }
 
 push_sif_to_dockerhub() {
-    require_dockerhub_auth
-    local apptainer authfile uri
-    apptainer="$(apptainer_cmd)"
-    authfile="$(write_docker_authfile)"
+    command -v skopeo >/dev/null || {
+        echo "skopeo is required to push SIF images to Docker Hub" >&2
+        exit 3
+    }
+    local authfile uri uri_latest
+    authfile="$(resolve_authfile)"
     uri="docker://${image_base#docker.io/}:${tag}"
 
-    echo "Pushing SIF to Docker Hub via Apptainer..."
+    echo "Pushing SIF to Docker Hub via skopeo..."
     echo "  sif:  $sif"
     echo "  uri:  $uri"
 
-    "$apptainer" push --allow-unsigned --authfile "$authfile" "$sif" "$uri"
+    if ! skopeo copy --authfile "$authfile" "sif:$sif" "$uri"; then
+        cat >&2 <<EOF
+
+Push failed on this node (common on URMC OOD: /var/tmp is not usable for SIF conversion).
+
+Use GitHub Actions instead:
+  1. git push origin main
+  2. GitHub repo → Settings → Secrets → Actions:
+       DOCKERHUB_USERNAME = phindagijimana321
+       DOCKERHUB_TOKEN    = <your token>
+  3. Actions → "Publish compute image" → Run workflow
+
+Or build/push from a machine with Docker Desktop:
+  docker login -u phindagijimana321
+  ./container/push_dockerhub.sh $tag
+EOF
+        exit 5
+    fi
 
     if [[ "$tag" != "latest" ]]; then
         uri_latest="docker://${image_base#docker.io/}:latest"
         echo "Tagging latest: $uri_latest"
-        "$apptainer" push --allow-unsigned --authfile "$authfile" "$sif" "$uri_latest"
+        skopeo copy --authfile "$authfile" "sif:$sif" "$uri_latest"
     fi
 }
 
@@ -134,10 +197,14 @@ push_with_podman_or_docker() {
         return 1
     fi
 
-    require_dockerhub_auth
-    echo "$DOCKERHUB_TOKEN" | "${builder[@]}" login docker.io -u "$user" --password-stdin
-    "${builder[@]}" push "$image"
-    "${builder[@]}" push "${image_base}:latest"
+    local authfile
+    authfile="$(resolve_authfile)"
+    if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
+        echo "$DOCKERHUB_TOKEN" | "${builder[@]}" login docker.io -u "$user" --password-stdin
+    fi
+
+    "${builder[@]}" push --authfile "$authfile" "$image"
+    "${builder[@]}" push --authfile "$authfile" "${image_base}:latest"
 }
 
 main() {
@@ -150,7 +217,7 @@ main() {
     elif push_with_podman_or_docker 2>/dev/null; then
         :
     else
-        echo "podman/docker build unavailable on this host — using Apptainer SIF push." >&2
+        echo "podman/docker build unavailable — using Apptainer SIF + skopeo push." >&2
         ensure_sif
         push_sif_to_dockerhub
     fi
@@ -158,7 +225,7 @@ main() {
     echo
     echo "Published: $image"
     echo "Apptainer pull example:"
-    echo "  apptainer pull docker://phindagijimana/pet-ai-compute:${tag}"
+    echo "  apptainer pull docker://phindagijimana321/pet-ai-compute:${tag}"
 }
 
 main "$@"

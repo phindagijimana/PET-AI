@@ -15,7 +15,7 @@
 #   1. $PET_AI_COMPUTE_SIF env var
 #   2. ~/Documents/others/containers/pet_ai_compute.sif
 #   3. ./compute/pet_ai_compute.sif (built locally or pulled from Docker Hub)
-#   4. pull docker://phindagijimana/pet-ai-compute:latest (if apptainer/singularity available)
+#   4. pull docker://phindagijimana321/pet-ai-compute:latest (if apptainer/singularity available)
 
 set -euo pipefail
 
@@ -44,7 +44,7 @@ done
 
 if [[ -z "$sif" ]]; then
     sif="$compute_dir/pet_ai_compute.sif"
-    docker_uri="${PET_AI_COMPUTE_DOCKER:-docker://phindagijimana/pet-ai-compute:latest}"
+    docker_uri="${PET_AI_COMPUTE_DOCKER:-docker://phindagijimana321/pet-ai-compute:latest}"
     echo "No local compute SIF found - pulling from Docker Hub..."
     echo "  uri: $docker_uri"
     echo "  out: $sif"

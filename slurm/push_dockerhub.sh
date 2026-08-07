@@ -8,7 +8,7 @@
 
 # Build PET-AI compute Docker image and push to Docker Hub.
 # Requires Docker Hub credentials on the build node:
-#   export DOCKERHUB_USER=phindagijimana
+#   export DOCKERHUB_USER=phindagijimana321
 #   export DOCKERHUB_TOKEN=...
 # or: podman login docker.io  (before sbatch, credentials in ~/.config/containers/auth.json)
 
@@ -16,7 +16,7 @@ set -euo pipefail
 
 REPO="/mnt/nfs/home/urmc-sh.rochester.edu/pndagiji/Documents/PET-AI"
 TAG="${PET_AI_DOCKER_TAG:-1.0.0}"
-IMAGE="docker.io/${DOCKERHUB_USER:-phindagijimana}/pet-ai-compute"
+IMAGE="docker.io/${DOCKERHUB_USER:-phindagijimana321}/pet-ai-compute"
 
 echo "Host: $(hostname)"
 echo "Image: ${IMAGE}:${TAG}"
@@ -47,7 +47,7 @@ echo "Builder: ${BUILDER[*]}"
     "$REPO"
 
 if [[ -n "${DOCKERHUB_TOKEN:-}" ]]; then
-    echo "$DOCKERHUB_TOKEN" | "${BUILDER[@]}" login docker.io -u "${DOCKERHUB_USER:-phindagijimana}" --password-stdin
+    echo "$DOCKERHUB_TOKEN" | "${BUILDER[@]}" login docker.io -u "${DOCKERHUB_USER:-phindagijimana321}" --password-stdin
 fi
 
 "${BUILDER[@]}" push "${IMAGE}:${TAG}"
